@@ -44,6 +44,22 @@ export type Tone = "muted" | "ok" | "err" | "warn";
 
 export type DownloadState = "idle" | "running" | "done" | "stopped" | "error";
 
+export type Role = "guest" | "admin";
+
+export interface SessionInfo {
+  role: Role;
+  username?: string;
+}
+
+/** A finished download the browser can fetch. */
+export interface DownloadedFile {
+  name: string;
+  url: string;
+  size: number;
+  /** When the server deletes it (epoch ms), or null if it is kept (admin "Save to" folder). */
+  expiresAt: number | null;
+}
+
 export interface ToolStatus {
   ytdlp: { found: boolean; path?: string; version?: string; error?: string };
   ffmpeg: { found: boolean; version?: string };
@@ -57,4 +73,14 @@ export type ServerEvent =
   | { type: "update-state"; running: boolean }
   | { type: "update-progress"; pct: number | null; label: string }
   | { type: "ytdlp-label"; text: string; tone: Tone }
-  | { type: "snapshot"; download: DownloadState; updating: boolean };
+  | { type: "file"; file: DownloadedFile }
+  | {
+      type: "snapshot";
+      role: Role;
+      download: DownloadState;
+      progress: { pct: number; speed: string | null; eta: string | null } | null;
+      file: DownloadedFile | null;
+      /** Recent log lines of this user's current job, so a reconnect does not lose them. */
+      log: { text: string; tag: LogTag }[];
+      updating: boolean;
+    };

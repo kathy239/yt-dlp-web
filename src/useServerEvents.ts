@@ -7,12 +7,13 @@ import type { ServerEvent } from "../shared/types";
  * server (or the dev proxy) answers with an error, e.g. while the server restarts,
  * so a closed stream is reopened here with a backoff.
  */
-export function useServerEvents(onEvent: (ev: ServerEvent) => void): boolean {
+export function useServerEvents(onEvent: (ev: ServerEvent) => void, enabled = true, key = ""): boolean {
   const handler = useRef(onEvent);
   handler.current = onEvent;
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     let es: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let delay = 500;
@@ -64,7 +65,8 @@ export function useServerEvents(onEvent: (ev: ServerEvent) => void): boolean {
       clearTimeout(retryTimer);
       es?.close();
     };
-  }, []);
+    // `key` changes on sign-in/out: reconnect at once with the new session cookie.
+  }, [enabled, key]);
 
   return connected;
 }

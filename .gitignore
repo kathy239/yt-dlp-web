@@ -7,3 +7,13 @@ yt-dlp-web.config.json
 bin/
 downloads/
 *.tmp
+
+# Secrets: admin accounts (password hashes) and deployment settings. Never commit these.
+yt-dlp-web.users.json
+*.users.json
+.env
+.env.*
+!.env.example
+
+# Per-job download folders
+jobs/

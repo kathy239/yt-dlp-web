@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { validateConfig, DEFAULT_CONFIG } from "./config.js";
-import { buildArgs, classifyLine, parseInfo, parseProgress, validateDownloadRequest, validateUrl } from "./ytdlp.js";
+import { buildArgs, checkPublicUrl, classifyLine, isPrivateAddress, parseInfo, parseProgress, validateDownloadRequest, validateUrl } from "./ytdlp.js";
 
 const base = { url: "https://www.youtube.com/watch?v=abc", mode: "video", resolution: "best", format: "mp4", audioFormat: "mp3" };
 
@@ -35,8 +35,9 @@ test("buildArgs: video at best quality", () => {
     "--encoding",
     "utf-8",
     "--newline",
+    "--no-mtime",
     "-o",
-    path.join("/out", "%(title)s.%(ext)s"),
+    path.join("/out", "%(title).150B.%(ext)s"),
     "-f",
     "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
     "--merge-output-format",
@@ -50,7 +51,7 @@ test("buildArgs: capped resolution and audio mode", () => {
   const v = buildArgs(validateDownloadRequest({ ...base, resolution: "720p", format: "mkv" }).req!, "/o");
   assert.ok(v.includes("bestvideo[height<=720][ext=mkv]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best"));
   const a = buildArgs(validateDownloadRequest({ ...base, mode: "audio", audioFormat: "flac" }).req!, "/o");
-  assert.deepEqual(a.slice(5, 10), ["-x", "--audio-format", "flac", "--audio-quality", "0"]);
+  assert.deepEqual(a.slice(6, 11), ["-x", "--audio-format", "flac", "--audio-quality", "0"]);
   assert.deepEqual(a.slice(-2), ["--", base.url]);
 });
 
@@ -88,4 +89,26 @@ test("validateConfig rejects unsafe yt-dlp settings", () => {
   assert.ok(validateConfig({ ...DEFAULT_CONFIG, asset_name: "../evil.exe" }).errors.length);
   assert.ok(validateConfig({ ...DEFAULT_CONFIG, output_dir: "relative/dir" }).errors.length);
   assert.ok(validateConfig({ ...DEFAULT_CONFIG, auto_update: "yes" }).errors.length);
+});
+
+test("guest downloads: single video, size cap, no generic extractor", () => {
+  const args = buildArgs(validateDownloadRequest(base).req!, "/o", { guest: true, maxFilesize: "2G" });
+  for (const a of ["--no-playlist", "--max-filesize", "2G", "--use-extractors", "default,-generic"]) assert.ok(args.includes(a), a);
+  assert.deepEqual(args.slice(-2), ["--", base.url]);
+  assert.ok(!buildArgs(validateDownloadRequest(base).req!, "/o").includes("--no-playlist"));
+});
+
+test("internal addresses are blocked for guests", async () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.0.10", "169.254.169.254", "::1", "fd00::1", "::ffff:127.0.0.1"]) {
+    assert.ok(isPrivateAddress(ip), ip);
+  }
+  assert.ok(!isPrivateAddress("142.250.72.14"));
+  assert.ok(await checkPublicUrl("http://localhost:5174/api/config"));
+  assert.ok(await checkPublicUrl("http://169.254.169.254/latest/meta-data/"));
+  assert.ok(await checkPublicUrl("http://[::1]/"));
+  assert.equal(await checkPublicUrl("http://142.250.72.14/"), null);
+});
+
+test("parseInfo reports unsupported sites instead of crashing", () => {
+  assert.throws(() => parseInfo("null"), /not supported/);
 });

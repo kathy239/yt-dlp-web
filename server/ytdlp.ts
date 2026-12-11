@@ -1,5 +1,7 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile } from "node:child_process";
+import dns from "node:dns/promises";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import {
   AUDIO_FORMATS,
@@ -7,21 +9,19 @@ import {
   VIDEO_FORMATS,
   type AppConfig,
   type DownloadRequest,
-  type DownloadState,
   type LogTag,
   type ToolStatus,
   type VideoInfo,
 } from "../shared/types.js";
 import { APP_DIR } from "./config.js";
-import { broadcast, log } from "./events.js";
 
 const isWin = process.platform === "win32";
 
 /** Environment for child processes: force UTF-8 so titles in other scripts survive the pipe. */
-const childEnv = { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" };
+export const childEnv = { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" };
 
 /** yt-dlp otherwise writes stderr in the Windows ANSI code page when piped. */
-const ENCODING_ARGS = ["--encoding", "utf-8"];
+export const ENCODING_ARGS = ["--encoding", "utf-8"];
 
 // ─── Pure helpers (unit tested) ───────────────────────────────────────────────
 
@@ -61,10 +61,25 @@ export function validateUrl(value: unknown): string | null {
   return null;
 }
 
+export interface BuildOptions {
+  /** Guests: single videos only, a size cap, and no generic (any-URL) extractor. */
+  guest: boolean;
+  maxFilesize?: string;
+}
+
+/** Extra arguments for guests. The generic extractor would fetch any URL, including internal ones. */
+export function guestArgs(maxFilesize?: string): string[] {
+  const args = ["--no-playlist", "--use-extractors", "default,-generic"];
+  if (maxFilesize) args.push("--max-filesize", maxFilesize);
+  return args;
+}
+
 /** yt-dlp arguments for a download (without the executable). */
-export function buildArgs(req: DownloadRequest, outputDir: string): string[] {
-  const out = path.join(outputDir, "%(title)s.%(ext)s");
-  const args = [...ENCODING_ARGS, "--newline", "-o", out];
+export function buildArgs(req: DownloadRequest, outputDir: string, opts: BuildOptions = { guest: false }): string[] {
+  // .150B caps the title at 150 bytes so long titles can't exceed file name limits.
+  const out = path.join(outputDir, "%(title).150B.%(ext)s");
+  const args = [...ENCODING_ARGS, "--newline", "--no-mtime", "-o", out];
+  if (opts.guest) args.push(...guestArgs(opts.maxFilesize));
   if (req.mode === "audio") {
     args.push("-x", "--audio-format", req.audioFormat, "--audio-quality", "0");
   } else {
@@ -106,7 +121,9 @@ export function classifyLine(line: string): LogTag {
 }
 
 export function parseInfo(json: string): VideoInfo & { entries?: number } {
-  const data = JSON.parse(json) as Record<string, unknown>;
+  const data = JSON.parse(json) as Record<string, unknown> | null;
+  // With the generic extractor disabled, yt-dlp prints "null" for sites it does not support.
+  if (!data || typeof data !== "object") throw new Error("This site is not supported.");
   const formats = Array.isArray(data.formats) ? (data.formats as { height?: unknown }[]) : [];
   const heights = new Set<number>();
   for (const f of formats) if (typeof f.height === "number" && f.height > 0) heights.add(f.height);
@@ -117,6 +134,43 @@ export function parseInfo(json: string): VideoInfo & { entries?: number } {
     resolutions: [...heights].sort((a, b) => b - a).map((h) => `${h}p`),
     entries: Array.isArray(data.entries) ? data.entries.length : undefined,
   };
+}
+
+// ─── Blocking internal addresses (for guests) ─────────────────────────────────
+
+const privateRanges = new net.BlockList();
+for (const [addr, bits] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3],
+] as const) privateRanges.addSubnet(addr, bits, "ipv4");
+// Note: no ::ffff:0:0/96 rule here — BlockList would apply it to every IPv4 address.
+// IPv4-mapped IPv6 addresses are unwrapped below and checked as IPv4.
+for (const [addr, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96]] as const) {
+  privateRanges.addSubnet(addr, bits, "ipv6");
+}
+
+export function isPrivateAddress(ip: string): boolean {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return isPrivateAddress(mapped[1]);
+  const family = net.isIP(ip);
+  if (!family) return false;
+  return privateRanges.check(ip, family === 4 ? "ipv4" : "ipv6");
+}
+
+/** Reject URLs whose host is, or resolves to, a loopback/private/link-local address. */
+export async function checkPublicUrl(url: string): Promise<string | null> {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    return "That address is not allowed.";
+  }
+  if (net.isIP(host)) return isPrivateAddress(host) ? "That address is not allowed." : null;
+  try {
+    const addrs = await dns.lookup(host, { all: true });
+    if (addrs.some((a) => isPrivateAddress(a.address))) return "That address is not allowed.";
+  } catch {
+    return "Could not resolve that host name.";
+  }
+  return null;
 }
 
 /** Prefer yt-dlp's ERROR lines (they come last, after retries and warnings). */
@@ -215,82 +269,14 @@ export async function toolStatus(cfg: AppConfig): Promise<ToolStatus> {
   return status;
 }
 
-export async function fetchInfo(exe: string, url: string): Promise<VideoInfo & { entries?: number }> {
-  const r = await run(exe, [...ENCODING_ARGS, "--flat-playlist", "-J", "--", url], 60_000);
+export async function fetchInfo(exe: string, url: string, guest: boolean): Promise<VideoInfo & { entries?: number }> {
+  const extra = guest ? ["--use-extractors", "default,-generic"] : [];
+  const r = await run(exe, [...ENCODING_ARGS, ...extra, "--flat-playlist", "-J", "--", url], 60_000);
   if (r.code !== 0) throw new Error(summarizeError(r.stderr) || `yt-dlp exited with code ${r.code}`);
   return parseInfo(r.stdout);
 }
 
-// ─── The running download ─────────────────────────────────────────────────────
-
-let proc: ChildProcess | null = null;
-let stopRequested = false;
-let state: DownloadState = "idle";
-
-export const downloadState = () => state;
-export const isDownloading = () => proc !== null;
-
-function setState(s: DownloadState) {
-  state = s;
-  broadcast({ type: "download-state", state: s });
-}
-
-export function startDownload(exe: string, req: DownloadRequest, outputDir: string): void {
-  const args = buildArgs(req, outputDir);
-  fs.mkdirSync(outputDir, { recursive: true });
-
-  log("── Starting download ──", "info");
-  log("$ " + [exe, ...args].map(displayArg).join(" "), "dim");
-
-  stopRequested = false;
-  const child = spawn(exe, args, { windowsHide: true, env: childEnv });
-  proc = child;
-  setState("running");
-
-  const onData = makeLineSplitter((line) => {
-    broadcast({ type: "log", text: line, tag: classifyLine(line) });
-    if (line.includes("[download]") && line.includes("%")) {
-      const p = parseProgress(line);
-      if (p.pct !== null) broadcast({ type: "progress", pct: p.pct, speed: p.speed, eta: p.eta });
-    }
-  });
-  child.stdout.setEncoding("utf8").on("data", onData.push);
-  child.stderr.setEncoding("utf8").on("data", onData.push);
-
-  child.on("error", (err) => {
-    log(`✗ Could not start yt-dlp: ${err.message}`, "err");
-  });
-
-  child.on("close", (code) => {
-    onData.flush();
-    proc = null;
-    if (stopRequested) {
-      log("⏹ Stopped by user.", "warn");
-      setState("stopped");
-    } else if (code === 0) {
-      log("✓ Download complete!", "ok");
-      setState("done");
-    } else {
-      log(`✗ Exit code ${code}`, "err");
-      setState("error");
-    }
-  });
-}
-
-export function stopDownload(): boolean {
-  if (!proc || proc.pid === undefined) return false;
-  stopRequested = true;
-  log("Stopping…", "warn");
-  if (isWin) {
-    // yt-dlp.exe is a launcher that starts a child process; /T kills the whole tree.
-    execFile("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { windowsHide: true }, () => {});
-  } else {
-    proc.kill("SIGTERM");
-  }
-  return true;
-}
-
-function makeLineSplitter(onLine: (line: string) => void) {
+export function makeLineSplitter(onLine: (line: string) => void) {
   let buf = "";
   return {
     push: (chunk: string) => {

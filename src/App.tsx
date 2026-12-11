@@ -5,14 +5,17 @@ import {
   VIDEO_FORMATS,
   type AppConfig,
   type AudioFormat,
+  type DownloadedFile,
   type DownloadState,
   type LogTag,
   type Mode,
   type ServerEvent,
+  type SessionInfo,
   type Tone,
   type VideoFormat,
 } from "../shared/types";
-import { api } from "./api";
+import { api, ensureSession, formatBytes } from "./api";
+import { LoginDialog } from "./LoginDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { useServerEvents } from "./useServerEvents";
 
@@ -24,9 +27,16 @@ interface LogLine {
 
 const MAX_LOG_LINES = 3000;
 let nextLogId = 1;
+const toLines = (l: { text: string; tag: LogTag }[]): LogLine[] => l.map((x) => ({ ...x, id: nextLogId++ }));
 
 export default function App() {
-  // ── Settings ──
+  // ── Session ──
+  const [session, setSession] = useState<SessionInfo>({ role: "guest" });
+  const [sessionReady, setSessionReady] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const isAdmin = session.role === "admin";
+
+  // ── Admin settings ──
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [outputDir, setOutputDir] = useState("");
@@ -41,7 +51,7 @@ export default function App() {
   const [audioFormat, setAudioFormat] = useState<AudioFormat>("mp3");
   const [notice, setNotice] = useState<string | null>(null);
 
-  // ── yt-dlp manager ──
+  // ── yt-dlp manager (admin) ──
   const [ytdlp, setYtdlp] = useState<{ text: string; tone: Tone }>({ text: "Checking…", tone: "muted" });
   const [ffmpegMissing, setFfmpegMissing] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -52,6 +62,7 @@ export default function App() {
   const [fetching, setFetching] = useState(false);
   const [download, setDownload] = useState<DownloadState>("idle");
   const [progress, setProgress] = useState<{ pct: number; speed: string | null; eta: string | null }>({ pct: 0, speed: null, eta: null });
+  const [file, setFile] = useState<DownloadedFile | null>(null);
   const [log, setLog] = useState<LogLine[]>([]);
 
   const addLog = useCallback((text: string, tag: LogTag = "") => {
@@ -60,35 +71,6 @@ export default function App() {
       return next.length > MAX_LOG_LINES ? next.slice(-MAX_LOG_LINES) : next;
     });
   }, []);
-
-  const connected = useServerEvents((ev: ServerEvent) => {
-    switch (ev.type) {
-      case "log":
-        addLog(ev.text, ev.tag);
-        break;
-      case "progress":
-        setProgress({ pct: ev.pct, speed: ev.speed, eta: ev.eta });
-        break;
-      case "download-state":
-        setDownload(ev.state);
-        if (ev.state === "running") setProgress({ pct: 0, speed: null, eta: null });
-        break;
-      case "update-state":
-        setUpdating(ev.running);
-        break;
-      case "update-progress":
-        setUpdateProgress({ pct: ev.pct, label: ev.label });
-        break;
-      case "ytdlp-label":
-        setYtdlp({ text: ev.text, tone: ev.tone });
-        if (ev.tone === "ok") void checkVersion(true);
-        break;
-      case "snapshot":
-        setDownload(ev.download);
-        setUpdating(ev.updating);
-        break;
-    }
-  });
 
   const checkVersion = useCallback(async (quiet = false) => {
     setChecking(true);
@@ -105,7 +87,66 @@ export default function App() {
     }
   }, []);
 
+  const connected = useServerEvents((ev: ServerEvent) => {
+    switch (ev.type) {
+      case "log":
+        addLog(ev.text, ev.tag);
+        break;
+      case "progress":
+        setProgress({ pct: ev.pct, speed: ev.speed, eta: ev.eta });
+        break;
+      case "download-state":
+        setDownload(ev.state);
+        if (ev.state === "running") {
+          setProgress({ pct: 0, speed: null, eta: null });
+          setFile(null);
+        }
+        break;
+      case "file":
+        setFile(ev.file);
+        break;
+      case "update-state":
+        setUpdating(ev.running);
+        break;
+      case "update-progress":
+        setUpdateProgress({ pct: ev.pct, label: ev.label });
+        break;
+      case "ytdlp-label":
+        setYtdlp({ text: ev.text, tone: ev.tone });
+        if (ev.tone === "ok") void checkVersion(true);
+        break;
+      case "snapshot":
+        // Sent on every (re)connect: it is the source of truth for this session.
+        setSession((s) => (s.role === ev.role ? s : { role: ev.role }));
+        setDownload(ev.download);
+        setProgress(ev.progress ?? { pct: 0, speed: null, eta: null });
+        setFile(ev.file);
+        setLog(toLines(ev.log));
+        setUpdating(ev.updating);
+        break;
+    }
+  }, sessionReady, `${session.role}:${session.username ?? ""}`);
+
   useEffect(() => {
+    let retry: ReturnType<typeof setTimeout>;
+    const init = () =>
+      ensureSession()
+        .then((s) => {
+          setSession(s);
+          setSessionReady(true);
+        })
+        .catch(() => (retry = setTimeout(init, 2000)));
+    void init();
+    return () => clearTimeout(retry);
+  }, []);
+
+  // Admin data loads when signed in and is dropped when signed out.
+  useEffect(() => {
+    if (!isAdmin) {
+      setConfig(null);
+      setSettingsOpen(false);
+      return;
+    }
     api
       .getConfig()
       .then((c) => {
@@ -114,7 +155,7 @@ export default function App() {
       })
       .catch((e: Error) => addLog(`✗ Could not load settings: ${e.message}`, "err"));
     void checkVersion();
-  }, [addLog, checkVersion]);
+  }, [isAdmin, addLog, checkVersion]);
 
   // ── Actions ──
 
@@ -126,6 +167,14 @@ export default function App() {
     }
     setNotice(null);
     return u;
+  }
+
+  async function signOut() {
+    try {
+      setSession(await api.logout());
+    } catch (e) {
+      setNotice((e as Error).message);
+    }
   }
 
   async function runUpdate() {
@@ -161,7 +210,7 @@ export default function App() {
   }
 
   async function saveOutputDir() {
-    if (!config || outputDir.trim() === config.output_dir) return true;
+    if (!isAdmin || !config || outputDir.trim() === config.output_dir) return true;
     try {
       const saved = await api.saveConfig({ ...config, output_dir: outputDir.trim() });
       setConfig(saved);
@@ -233,39 +282,53 @@ export default function App() {
         <span className="logo" aria-hidden>▼</span>
         <h1>YT-DLP Downloader</h1>
         <span className="spacer" />
-        {!connected && <span className="tone-err small">Server offline — reconnecting…</span>}
-        <button className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)} disabled={!config}>
-          ⚙
-        </button>
+        {sessionReady && !connected && <span className="tone-err small">Server offline — reconnecting…</span>}
+        {isAdmin ? (
+          <>
+            <span className="small muted">Signed in as {session.username ?? "admin"}</span>
+            <button className="btn small" onClick={() => void signOut()}>
+              Sign out
+            </button>
+            <button className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)} disabled={!config}>
+              ⚙
+            </button>
+          </>
+        ) : (
+          <button className="btn small" onClick={() => setLoginOpen(true)}>
+            Admin sign-in
+          </button>
+        )}
         <span className={`status-dot tone-${statusTone}`} title={`Download: ${download}`} aria-label={`Download status: ${download}`}>
           ●
         </span>
       </header>
 
-      {/* yt-dlp manager */}
-      <section className="card">
-        <div className="row">
-          <span className="tag">yt-dlp</span>
-          <span className={`grow small tone-${ytdlp.tone}`}>{ytdlp.text}</span>
-          <button className="btn small" onClick={() => void checkVersion()} disabled={checking}>
-            {checking ? "Checking…" : "Check version"}
-          </button>
-          <button className="btn small accent2" onClick={() => void runUpdate()} disabled={updating || running}>
-            ⬇ Download / Update
-          </button>
-        </div>
-        {ffmpegMissing && (
-          <p className="small tone-warn mt">
-            ffmpeg was not found. Merging video + audio and audio extraction need it — install ffmpeg or put it in the yt-dlp folder.
-          </p>
-        )}
-        {updating && (
-          <div className="row mt">
-            <Progress pct={updateProgress.pct} variant="orange" />
-            <span className="small muted prog-side">{updateProgress.label}</span>
+      {/* yt-dlp manager (admin) */}
+      {isAdmin && (
+        <section className="card">
+          <div className="row">
+            <span className="tag">yt-dlp</span>
+            <span className={`grow small tone-${ytdlp.tone}`}>{ytdlp.text}</span>
+            <button className="btn small" onClick={() => void checkVersion()} disabled={checking}>
+              {checking ? "Checking…" : "Check version"}
+            </button>
+            <button className="btn small accent2" onClick={() => void runUpdate()} disabled={updating || running}>
+              ⬇ Download / Update
+            </button>
           </div>
-        )}
-      </section>
+          {ffmpegMissing && (
+            <p className="small tone-warn mt">
+              ffmpeg was not found. Merging video + audio and audio extraction need it — install ffmpeg or put it in the yt-dlp folder.
+            </p>
+          )}
+          {updating && (
+            <div className="row mt">
+              <Progress pct={updateProgress.pct} variant="orange" />
+              <span className="small muted prog-side">{updateProgress.label}</span>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* URL */}
       <section className="card">
@@ -336,22 +399,24 @@ export default function App() {
         </label>
       </section>
 
-      {/* Output dir */}
-      <section className="card">
-        <div className="row">
-          <label className="label" htmlFor="outdir">Save to</label>
-          <input
-            id="outdir"
-            className="input grow"
-            value={outputDir}
-            onChange={(e) => setOutputDir(e.target.value)}
-            onBlur={() => void saveOutputDir()}
-            onKeyDown={(e) => e.key === "Enter" && void saveOutputDir()}
-            disabled={!config}
-          />
-        </div>
-        {outputDirError && <p className="small tone-err mt">{outputDirError}</p>}
-      </section>
+      {/* Output dir (admin) */}
+      {isAdmin && (
+        <section className="card">
+          <div className="row">
+            <label className="label" htmlFor="outdir">Save to</label>
+            <input
+              id="outdir"
+              className="input grow"
+              value={outputDir}
+              onChange={(e) => setOutputDir(e.target.value)}
+              onBlur={() => void saveOutputDir()}
+              onKeyDown={(e) => e.key === "Enter" && void saveOutputDir()}
+              disabled={!config}
+            />
+          </div>
+          {outputDirError && <p className="small tone-err mt">{outputDirError}</p>}
+        </section>
+      )}
 
       {/* Log */}
       <section className="card log-card">
@@ -390,11 +455,28 @@ export default function App() {
         <button className="btn large accent" onClick={() => void startDownload()} disabled={running || updating}>
           ⬇ Download
         </button>
-        <span className="grow" />
+        {file && (
+          <a className="btn large save" href={file.url} download={file.name} title={file.name}>
+            💾 Save file <span className="file-meta">({formatBytes(file.size)})</span>
+          </a>
+        )}
+        <span className="grow small muted file-note">
+          {file && file.expiresAt !== null && `Available until ${new Date(file.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+        </span>
         <button className="btn large stop" onClick={() => void stop()} disabled={!running}>
           ⏹ Stop
         </button>
       </div>
+
+      {loginOpen && (
+        <LoginDialog
+          onClose={() => setLoginOpen(false)}
+          onSignedIn={(s) => {
+            setSession(s);
+            setLoginOpen(false);
+          }}
+        />
+      )}
 
       {settingsOpen && config && (
         <SettingsDialog

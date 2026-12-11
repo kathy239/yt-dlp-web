@@ -1,7 +1,9 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": [
+      "ES2022"
+    ],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "outDir": "dist",
@@ -11,8 +13,16 @@
     "noUnusedParameters": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["server", "shared"],
-  "exclude": ["server/**/*.test.ts"]
+  "include": [
+    "server",
+    "shared",
+    "scripts"
+  ],
+  "exclude": [
+    "server/**/*.test.ts"
+  ]
 }

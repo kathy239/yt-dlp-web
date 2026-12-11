@@ -387,3 +387,26 @@ select.input {
   font-size: 12px;
   margin: 12px 0 0;
 }
+
+/* ── Auth / file link ── */
+.narrow-dialog {
+  width: min(380px, calc(100vw - 32px));
+}
+a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn.save {
+  --c: #1f6f43;
+  border-color: transparent;
+  max-width: 280px;
+}
+.file-meta {
+  font-weight: normal;
+  opacity: 0.8;
+}
+.file-note {
+  padding-left: 4px;
+}

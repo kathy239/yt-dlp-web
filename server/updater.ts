@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import type { AppConfig } from "../shared/types.js";
-import { broadcast, log, ytdlpLabel } from "./events.js";
+import { adminLog as log, sendToAdmins as broadcast, ytdlpLabel } from "./events.js";
 import { getVersion } from "./ytdlp.js";
 
 const UA = "yt-dlp-web/1.0";
