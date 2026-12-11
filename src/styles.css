@@ -1,0 +1,389 @@
+:root {
+  --bg: #0d0d0d;
+  --surface: #1a1a1a;
+  --panel: #222222;
+  --accent: #ff3c3c;
+  --accent2: #ff7043;
+  --text: #f0f0f0;
+  --subtext: #8f8f8f;
+  --success: #00e676;
+  --warning: #ffab40;
+  --border: #333333;
+  --font-ui: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 var(--font-ui);
+}
+
+.app {
+  max-width: 1000px;
+  /* Fill the window; only the log scrolls. Very short windows scroll the page instead. */
+  height: 100dvh;
+  min-height: 560px;
+  margin: 0 auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ── Layout helpers ── */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.spacer {
+  flex: 1;
+}
+.mt {
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+.small {
+  font-size: 12px;
+}
+.muted,
+.tone-muted {
+  color: var(--subtext);
+}
+.tone-ok {
+  color: var(--success);
+}
+.tone-err {
+  color: var(--accent);
+}
+.tone-warn {
+  color: var(--warning);
+}
+
+/* ── Header ── */
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.header h1 {
+  font-size: 24px;
+  margin: 0;
+  letter-spacing: 0.02em;
+}
+.logo {
+  color: var(--accent);
+  font-size: 28px;
+  font-weight: bold;
+}
+.status-dot {
+  font-size: 18px;
+}
+.icon-btn {
+  background: none;
+  border: 0;
+  color: var(--subtext);
+  font-size: 20px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.icon-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+/* ── Cards ── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+.tag {
+  color: var(--accent2);
+  font-weight: bold;
+  font-size: 12px;
+  width: 52px;
+}
+.label {
+  color: var(--subtext);
+  width: 64px;
+  flex: none;
+}
+
+/* ── Inputs ── */
+.input {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 7px 9px;
+  font: inherit;
+  width: 100%;
+}
+.input.grow,
+.row .input.grow {
+  width: auto;
+}
+.input.narrow {
+  max-width: 260px;
+}
+.input:focus-visible {
+  outline: 2px solid var(--accent2);
+  outline-offset: -1px;
+}
+.input:disabled {
+  opacity: 0.5;
+}
+select.input {
+  cursor: pointer;
+}
+
+/* ── Buttons ── */
+.btn {
+  --c: var(--surface);
+  background: var(--c);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 12px;
+  font: bold 12px var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) {
+  filter: brightness(1.25);
+}
+.btn:focus-visible,
+.segmented button:focus-visible,
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent2);
+  outline-offset: 2px;
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.btn.small {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+.btn.large {
+  padding: 10px 20px;
+  font-size: 14px;
+}
+.btn.accent {
+  --c: var(--accent);
+  border-color: transparent;
+}
+.btn.accent2 {
+  --c: var(--accent2);
+  border-color: transparent;
+}
+.btn.stop {
+  --c: #555;
+  border-color: transparent;
+}
+
+/* ── Options ── */
+.options {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 20px;
+  align-items: center;
+}
+.opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.segmented {
+  display: flex;
+  gap: 4px;
+}
+.segmented button {
+  background: var(--panel);
+  color: var(--text);
+  border: 0;
+  border-radius: 4px;
+  padding: 6px 12px;
+  font: 12px var(--font-ui);
+  cursor: pointer;
+}
+.segmented button.on {
+  background: var(--accent);
+}
+@media (max-width: 640px) {
+  .options {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}
+
+/* ── Log ── */
+.log-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+.log {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  background: #111;
+  color: #ccc;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px;
+  font: 12px/1.45 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.log-ok {
+  color: var(--success);
+}
+.log-err {
+  color: var(--accent);
+}
+.log-warn {
+  color: var(--warning);
+}
+.log-info {
+  color: var(--accent2);
+}
+.log-dim {
+  color: var(--subtext);
+}
+
+/* ── Progress ── */
+.progress {
+  flex: 1;
+  height: 10px;
+  background: var(--panel);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.progress .fill {
+  height: 100%;
+  width: 0;
+  transition: width 0.2s ease;
+}
+.progress.red .fill {
+  background: var(--accent);
+}
+.progress.orange .fill {
+  background: var(--accent2);
+}
+.progress.indeterminate .fill {
+  width: 30%;
+  animation: slide 1.2s ease-in-out infinite;
+}
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress .fill {
+    transition: none;
+  }
+  .progress.indeterminate .fill {
+    animation: none;
+    width: 100%;
+    opacity: 0.5;
+  }
+}
+.prog-pct {
+  width: 64px;
+  text-align: right;
+}
+.prog-speed {
+  width: 170px;
+}
+.prog-side {
+  width: 180px;
+  text-align: right;
+}
+.actions {
+  margin-top: 4px;
+}
+
+/* ── Settings dialog ── */
+.dialog {
+  width: min(600px, calc(100vw - 32px));
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+.dialog-head,
+.dialog-foot {
+  padding: 14px 20px;
+}
+.dialog-head {
+  border-bottom: 1px solid var(--border);
+}
+.dialog-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.dialog-body {
+  padding: 6px 22px 12px;
+}
+.dialog-foot {
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.section {
+  display: block;
+  color: var(--accent2);
+  font-weight: bold;
+  font-size: 12px;
+  margin: 12px 0 4px;
+}
+.hint {
+  color: var(--subtext);
+  font-size: 11px;
+  margin: 4px 0 2px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  cursor: pointer;
+}
+.form-error {
+  color: var(--accent);
+  font-size: 12px;
+  margin: 12px 0 0;
+}

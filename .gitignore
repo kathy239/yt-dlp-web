@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+
+# Local runtime data
+yt-dlp-web.config.json
+bin/
+downloads/
+*.tmp
